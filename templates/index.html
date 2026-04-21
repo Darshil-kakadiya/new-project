@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>NetShield LAN — Control Center</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300f2ff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'></polygon></svg>">
+<link rel="stylesheet" href="/static/style.css?v=2026.04.20.1">
+<!-- Chart.js + SocketIO CDN -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+</head>
+<body>
+
+<!-- ══ TOP BAR ══════════════════════════════════════════════════════════════ -->
+<header class="topbar">
+    <div class="logo">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+      </div>
+      <div class="logo-text">
+        <span class="brand-main">NETSHIELD</span>
+        <span class="brand-sub">QUANTUM CORE v2.5</span>
+      </div>
+    </div>
+  <div class="topbar-center">
+    <span id="clock">SCANNING SYSTEM TIME...</span>
+  </div>
+  <div class="topbar-right">
+    <span class="badge" id="sec-badge">🟢 System Secure</span>
+    <a href="/logout" class="logout-btn">Terminate Session</a>
+  </div>
+</header>
+
+<!-- ══ MAIN GRID ═════════════════════════════════════════════════════════════ -->
+<main class="grid">
+
+  <!-- ── Row 1: KPI cards ─────────────────────────────────────────────────── -->
+  <div class="kpi-row">
+    <div class="glass kpi-card">
+      <div class="kpi-icon-container">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+      </div>
+      <div class="kpi-content">
+        <div class="kpi-label">Uplink Speed</div>
+        <div class="kpi-value" id="kpi-upload">0.00 MB/s</div>
+      </div>
+    </div>
+    <div class="glass kpi-card">
+      <div class="kpi-icon-container" style="color: var(--purple); box-shadow: inset 0 0 10px var(--purple-glow);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+      </div>
+      <div class="kpi-content">
+        <div class="kpi-label">Downlink Speed</div>
+        <div class="kpi-value" id="kpi-download">0.00 MB/s</div>
+      </div>
+    </div>
+    <div class="glass kpi-card">
+      <div class="kpi-icon-container" style="color: var(--yellow); box-shadow: inset 0 0 10px hsla(45, 100%, 50%, 0.2);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
+      </div>
+      <div class="kpi-content">
+        <div class="kpi-label">Device Nodes</div>
+        <div class="kpi-value" id="kpi-devices">0</div>
+      </div>
+    </div>
+    <div class="glass kpi-card">
+      <div class="kpi-icon-container" style="color: var(--pink); box-shadow: inset 0 0 10px hsla(330, 100%, 60%, 0.2);">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line></svg>
+      </div>
+      <div class="kpi-content">
+        <div class="kpi-label">System Load</div>
+        <div class="kpi-value" id="kpi-cpu">0% / 0%</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Row 2: Network chart + Device list ──────────────────────────────── -->
+  <section class="glass card chart-card">
+    <h2>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+      Network Real-Time Telemetry
+    </h2>
+    <div style="height: 320px;">
+        <canvas id="netChart"></canvas>
+    </div>
+  </section>
+
+  <section class="glass card" id="device-card">
+    <h2>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      Node Discovery Registry
+    </h2>
+    <ul id="device-list"><li class="dim">Initializing network scan...</li></ul>
+  </section>
+
+  <!-- ── Row 3: AI panel + Antigravity ────────────────────────────────────── -->
+  <section class="glass card" id="ai-card">
+    <h2>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"></path><rect x="4" y="8" width="16" height="12" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
+      AI Threat Intelligence
+    </h2>
+    <div id="alert-feed" class="scroll-feed"></div>
+
+    <div class="chatbox">
+      <h3>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px; height:14px; margin-right:5px; vertical-align:middle;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+        Neural Assistant Console
+      </h3>
+      <div id="chat-log" class="chat-log"></div>
+      <div class="chat-input-row">
+        <input id="chat-in" type="text" placeholder="Access neural commands (/status, /security)...">
+        <button onclick="sendChat()">Execute</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="glass card" id="health-card">
+    <div class="health-header">
+      <h2>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22Z"></path><path d="M12 6V12L16 14"></path></svg>
+        Network Health
+      </h2>
+      <div class="health-status" id="health-status">STATUS: GOOD</div>
+    </div>
+
+    <div class="health-stat-group">
+      <div class="health-stat-item">
+        <div class="label-group"><span>Health Score</span><span id="health-score" class="val">0%</span></div>
+        <div class="progress-track"><div class="progress-fill" id="health-score-bar"></div></div>
+      </div>
+
+      <div class="health-stat-item">
+        <div class="label-group"><span>Network Load</span><span id="network-load" class="val">0%</span></div>
+        <div class="progress-track"><div class="progress-fill red" id="network-load-bar"></div></div>
+      </div>
+
+      <div class="health-stat-item">
+        <div class="label-group"><span>Average Transfer Delay</span><span id="transfer-delay" class="val">0 ms</span></div>
+      </div>
+    </div>
+
+    <div style="height: 240px;">
+        <canvas id="healthChart"></canvas>
+    </div>
+  </section>
+
+  <!-- ── Row 4: Modern File Transfer ─────────────────────────────────────── -->
+  <section class="full-width" id="file-card">
+    
+    <div class="section-label">
+      <div class="icon-badge"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg></div>
+      <h2>Secure File Dispatch</h2>
+    </div>
+
+    <div class="modern-card-grid">
+      <!-- Card 1: Target Destinations -->
+      <div class="modern-card accent-blue">
+        <div class="icon-box"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z"></path><path d="M12 6v6l4 2"></path></svg></div>
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h3>Node Registry</h3>
+            <div class="dim" style="font-size: 0.6rem; background: hsla(150, 100%, 50%, 0.1); color: var(--green); padding: 2px 8px; border-radius: 4px; border: 1px solid hsla(150, 100%, 50%, 0.2);">LIVE: PORT 9092</div>
+        </div>
+        <div class="control-field" style="margin-top: 1rem;">
+          <input id="ft-ip" type="text" placeholder="IP(s): 192.168.1.1, 192.168.1.2">
+          <div class="dim" style="font-size: 0.65rem; margin-top: 6px;">Enter multiple IPs with commas for <strong>Broadcast Dispatch</strong>.</div>
+        </div>
+      </div>
+
+      <!-- Card 2: Source Asset Selection -->
+      <div class="modern-card accent-orange">
+        <div class="icon-box"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline></svg></div>
+        <h3>Asset Selection</h3>
+        
+        <div class="asset-selector-zone" style="margin-top: 1rem; display: flex; align-items: center; gap: 1rem;">
+            <button onclick="document.getElementById('file-picker').click()" class="add-asset-btn" title="Add Asset">
+                <span style="font-size: 2rem; line-height: 1; font-weight: 900; color: white;">+</span>
+            </button>
+            <input type="file" id="file-picker" style="display: none;" onchange="handleFileSelect(this)">
+            <input id="ft-path" type="text" placeholder="or enter absolute path..." style="flex: 1; font-size: 0.8rem;">
+        </div>
+        <div id="file-ready-status" class="dim" style="margin-top: 12px; font-size: 0.75rem; display: none; align-items: center; gap: 8px;">
+            <span style="color: var(--green);">●</span> <span id="ready-filename">No file selected</span>
+        </div>
+      </div>
+
+      <!-- Card 3: Optimization -->
+      <div class="modern-card accent-green">
+        <div class="icon-box"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg></div>
+        <h3>Wire Logic</h3>
+        
+        <div class="file-controls" style="margin-top: 1rem; grid-template-columns: 1fr; gap: 0.5rem;">
+          <select id="ft-mode">
+            <option value="parallel">Parallel Chunking</option>
+            <option value="normal">Sequential Stream</option>
+          </select>
+          <div style="display: flex; gap: 8px;">
+            <input id="ft-parallelism" type="number" min="1" max="8" value="4" style="flex: 1; font-size: 0.8rem;">
+            <input id="ft-chunk" type="number" min="64" step="64" value="256" style="flex: 1; font-size: 0.8rem;">
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Actions Row -->
+    <div class="glass" style="padding: 1.5rem 2rem; margin-bottom: 3rem; display: flex; align-items: center; justify-content: space-between; gap: 2rem;">
+      <div class="transfer-toggles" style="margin: 0; display: flex; gap: 1.5rem;">
+        <label class="toggle-chip" style="border: none; background: transparent; font-size: 0.75rem;"><input id="ft-compression" type="checkbox" checked> Compression</label>
+        <label class="toggle-chip" style="border: none; background: transparent; font-size: 0.75rem;"><input id="ft-encryption" type="checkbox" checked> AES-GCM</label>
+      </div>
+      <div style="display: flex; align-items: center; gap: 1.5rem; flex: 1; justify-content: flex-end;">
+        <div id="ft-feedback" class="status-strip idle" style="flex: 1; max-width: 400px; text-align: center; border: none; font-size: 0.75rem;">Dispatcher Status: Standby</div>
+        <div style="display: flex; gap: 8px;">
+            <button onclick="broadcastFile()" id="broadcast-btn" style="padding: 12px 24px; font-size: 0.9rem; border-radius: 14px; background: var(--bg-surface); border: 1px solid var(--purple); color: var(--purple);">Broadcast to Network</button>
+            <button onclick="sendFile()" id="dispatch-btn" style="padding: 12px 36px; font-size: 0.9rem; border-radius: 14px; background: linear-gradient(135deg, var(--green), var(--cyan));">Dispatch Asset</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-label">
+      <div class="icon-badge"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg></div>
+      <h2>Telemetry & Diagnostics</h2>
+    </div>
+
+    <div class="modern-card-grid">
+      <!-- Live Monitor -->
+      <div class="modern-card accent-purple" style="grid-column: span 2;">
+        <div class="icon-box"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></div>
+        <h3>Active Monitor</h3>
+        <div id="transfer-list" class="transfer-monitor" style="margin-top: 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 1rem;">
+          <div class="transfer-card empty-telemetry-card" style="border: 1px dashed var(--border); background: transparent; min-height: 100px; font-size: 0.8rem; color: var(--text-dim); display: flex; flex-direction: column; align-items: center; justify-content: center;">
+            <span>NO ACTIVE SESSIONS</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Performance Summary -->
+      <div class="modern-card accent-blue">
+        <div class="icon-box"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg></div>
+        <h3>Analytic Summary</h3>
+        <div style="margin-top: 1rem; display: grid; gap: 0.75rem;">
+          <div class="glass" style="padding: 0.75rem 1rem; border-radius: 12px; background: hsla(0,0%,0%,0.2);">
+            <div style="font-size: 0.65rem; color: var(--cyan); text-transform: uppercase; font-weight: 800; margin-bottom: 0.25rem;">SEQ Baseline</div>
+            <div id="summary-normal">---</div>
+          </div>
+          <div class="glass" style="padding: 0.75rem 1rem; border-radius: 12px; background: hsla(0,0%,0%,0.2);">
+            <div style="font-size: 0.65rem; color: var(--purple); text-transform: uppercase; font-weight: 800; margin-bottom: 0.25rem;">PAR Efficiency</div>
+            <div id="summary-parallel">---</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+    <div id="toast-container"></div>
+</main>
+
+<script src="/static/script.js?v=2026.04.20.1"></script>
+</body>
+</html>
