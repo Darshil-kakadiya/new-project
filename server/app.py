@@ -2,7 +2,15 @@
 NetShield LAN Dashboard - Flask + SocketIO Server
 Fully real-time: all panels update every 1 second via WebSocket.
 """
-import os, sys, threading, time, logging
+import os, sys, threading, time, logging, socket
+import logging
+
+# Suppress Werkzeug logs for common SSL mismatch (400) to keep console clean
+class SSLFilter(logging.Filter):
+    def filter(self, record):
+        return "code 400, message Bad request version" not in record.getMessage()
+
+logging.getLogger('werkzeug').addFilter(SSLFilter())
 
 # ── path fix so sub-modules can import each other ────────────────────────────
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,6 +29,7 @@ from server.file_transfer   import (
     get_transfers,
     get_transfer_summary,
     log_web_transfer,
+    get_local_ip,
 )
 from server.network_health   import get_network_health
 
@@ -37,6 +46,11 @@ app.secret_key = "netshield-secret-2026"
 
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 APP_PORT = int(os.getenv("APP_PORT", "5050"))
+
+# Cache-busting: providing a dynamic version to templates
+@app.context_processor
+def inject_version():
+    return {'v': str(int(time.time()))}
 
 # Simple admin creds (extend to DB as needed)
 ADMIN_USER = "admin"
@@ -92,7 +106,10 @@ def upload_file():
     # NEW: Broadcast to all connected clients
     import hashlib
     file_id = hashlib.sha256(filename.encode()).hexdigest()[:8]
-    download_url = f"http://{request.host}/api/serve/{file_id}"
+    
+    # Use real LAN IP for mobile compatibility
+    lan_ip = get_local_ip()
+    download_url = f"http://{lan_ip}:{APP_PORT}/api/serve/{file_id}"
     
     socketio.emit("staged_asset", {
         "filename": filename,
@@ -187,13 +204,7 @@ def _broadcast_loop():
             from server.antigravity_sim import get_antigravity_state
             
             # Detect primary LAN IP for link generation
-            try:
-                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                s.connect(("8.8.8.8", 80))
-                lan_ip = s.getsockname()[0]
-                s.close()
-            except:
-                lan_ip = "localhost"
+            lan_ip = get_local_ip()
 
             payload = {
                 "upload":   round(bw["upload"],   2),
@@ -214,7 +225,7 @@ def _broadcast_loop():
             }
             socketio.emit("update", payload)
         except Exception as e:
-            pass
+            logging.error(f"Broadcast Loop Error: {e}")
         time.sleep(1)
 
 # ── Start background threads ──────────────────────────────────────────────────
@@ -223,10 +234,17 @@ threading.Thread(target=start_file_server, daemon=True).start()
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 if __name__ == "__main__":
+    if sys.stdout.encoding.lower() != 'utf-8':
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except:
+            pass
     width = 42
+    lan_ip = get_local_ip()
     print("\n  ╔" + "═" * (width) + "╗")
     print(f"  ║ {'NetShield LAN v2.0':^{width-2}} ║")
     print(f"  ║ {'Dashboard → http://localhost:' + str(APP_PORT):^{width-2}} ║")
+    print(f"  ║ {'Mobile → http://' + lan_ip + ':' + str(APP_PORT):^{width-2}} ║")
     print(f"  ║ {'Login: admin / netshield':^{width-2}} ║")
     print("  ╚" + "═" * (width) + "╝\n")
     socketio.run(app, host="0.0.0.0", port=APP_PORT, debug=False, allow_unsafe_werkzeug=True)

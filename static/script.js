@@ -273,7 +273,7 @@ socket.on("update", (data) => {
     // 7. File Transfers
     const transferList = document.getElementById("transfer-list");
     if (data.transfers && data.transfers.length) {
-        const visibleTransfers = data.transfers.filter(t => !DISMISSED_TOASTS.has(t.id));
+        const visibleTransfers = data.transfers.filter(t => !DISMISSED_TRANSFERS.has(t.id));
         
         if (visibleTransfers.length === 0) {
             transferList.innerHTML = `<div class="transfer-card empty-telemetry-card" style="grid-column: 1/-1; border-radius: 18px; border: 1px dashed var(--border); background: transparent; min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--text-dim); font-size: 0.8rem;">CLEARED ACTIVE SESSIONS</div>`;
@@ -503,8 +503,8 @@ async function sendFile(targetOverride = null) {
         }
     } catch (e) {
         feedback.className = "status-strip idle";
-        feedback.textContent = "Target node unreachable or dispatch error.";
-        alert("Dispatch failed: target node unreachable.");
+        feedback.textContent = "Dispatch failed: target node unreachable or control error.";
+        console.error("Dispatch Error:", e);
     }
 }
 

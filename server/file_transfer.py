@@ -11,6 +11,9 @@ import time
 import zlib
 import platform
 import subprocess
+import logging
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,11 +21,12 @@ def get_local_ip():
     """Detects the primary LAN IPv4 address, avoiding localhost."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(2)
         s.connect(("8.8.8.8", 80))
         ip = s.getsockname()[0]
         s.close()
         return ip
-    except:
+    except Exception:
         return "127.0.0.1"
 
 def discover_devices(subnet=None):
@@ -108,6 +112,9 @@ _session_lock = threading.Lock()
 _server_started = False
 _server_start_lock = threading.Lock()
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
+logger = logging.getLogger("FileTransfer")
+
 def _get_unique_filename(base_dir, filename):
     name, ext = os.path.splitext(filename)
     counter = 1
@@ -140,9 +147,12 @@ def _tune_socket(sock):
 def _recv_exact(sock, size):
     buf = bytearray()
     while len(buf) < size:
-        chunk = sock.recv(size - len(buf))
-        if not chunk: raise ConnectionError("Socket closed")
-        buf.extend(chunk)
+        try:
+            chunk = sock.recv(size - len(buf))
+            if not chunk: raise ConnectionError("Socket closed prematurely")
+            buf.extend(chunk)
+        except (socket.timeout, ConnectionError) as e:
+            raise ConnectionError(f"Receive failed: {e}")
     return bytes(buf)
 
 def _send_message(sock, payload):
@@ -263,72 +273,92 @@ def _build_receive_session(meta, addr):
 def _handle_control(conn, addr):
     try:
         conn.settimeout(SOCKET_TIMEOUT)
-        message = _recv_message(conn)
-        action = message.get("action")
-        
-        if action == "discovery_ping":
-            _send_message(conn, {
-                "action": "discovery_pong",
-                "name": socket.gethostname(),
-                "type": "PC" if platform.system() == "Windows" else "Mobile"
-            })
-            return
-
-        if action == "init":
-            transfer_id = message["file_sha256"][:16]
-            session = _build_receive_session({
-                "transfer_id": transfer_id, "filename": message["filename"], "file_sha256": message["file_sha256"],
-                "filesize": message["filesize"], "total_chunks": message["total_chunks"], "mode": message["mode"],
-                "parallelism": message["parallelism"], "compression": message["compression"], "encryption": message["encryption"]
-            }, addr[0])
+        while True:
+            try:
+                message = _recv_message(conn)
+            except (ConnectionError, EOFError, json.JSONDecodeError):
+                break # Client disconnected or done
+                
+            action = message.get("action")
             
-            missing = sorted(set(range(session["total_chunks"])) - session["received_chunks"])
-            _send_message(conn, {"ok": True, "transfer_id": transfer_id, "missing_chunks": missing, "completed": not missing})
-        elif action == "finalize":
-            session = _get_session(message["transfer_id"])
-            if not session: return _send_message(conn, {"ok": False, "error": "Unknown transfer"})
-            if _hash_file(session["part_path"]) != session["file_sha256"]:
-                _update_entry(session["entry"], status="❌ Verification Failed")
-                return _send_message(conn, {"ok": False, "error": "Integrity failed"})
-            os.replace(session["part_path"], session["final_path"])
-            if os.path.exists(session["meta_path"]): os.remove(session["meta_path"])
-            _mark_complete(session["entry"], True, "✅ Complete")
-            _send_message(conn, {"ok": True, "path": session["final_path"]})
-    except: pass
-    finally: conn.close()
+            if action == "discovery_ping":
+                _send_message(conn, {
+                    "action": "discovery_pong",
+                    "name": socket.gethostname(),
+                    "type": "PC" if platform.system() == "Windows" else "Mobile"
+                })
+                continue # Wait for more potential requests
+
+            if action == "init":
+                transfer_id = message["file_sha256"][:16]
+                session = _build_receive_session({
+                    "transfer_id": transfer_id, "filename": message["filename"], "file_sha256": message["file_sha256"],
+                    "filesize": message["filesize"], "total_chunks": message["total_chunks"], "mode": message["mode"],
+                    "parallelism": message["parallelism"], "compression": message["compression"], "encryption": message["encryption"]
+                }, addr[0])
+                
+                missing = sorted(set(range(session["total_chunks"])) - session["received_chunks"])
+                _send_message(conn, {"ok": True, "transfer_id": transfer_id, "missing_chunks": missing, "completed": not missing})
+            elif action == "finalize":
+                session = _get_session(message["transfer_id"])
+                if not session: 
+                    _send_message(conn, {"ok": False, "error": "Unknown transfer"})
+                    continue
+                
+                if _hash_file(session["part_path"]) != session["file_sha256"]:
+                    _update_entry(session["entry"], status="❌ Verification Failed")
+                    _send_message(conn, {"ok": False, "error": "Integrity failed"})
+                    continue
+                
+                os.replace(session["part_path"], session["final_path"])
+                if os.path.exists(session["meta_path"]): os.remove(session["meta_path"])
+                _mark_complete(session["entry"], True, "✅ Complete")
+                logger.info(f"Transfer COMPLETED: {session['filename']} -> {session['final_path']}")
+                _send_message(conn, {"ok": True, "path": session["final_path"]})
+    except Exception as e:
+        logger.error(f"Control channel error: {e}")
+    finally:
+        conn.close()
 
 def _handle_chunk_connection(conn, addr):
     try:
         conn.settimeout(SOCKET_TIMEOUT)
-        header = _recv_message(conn)
-        payload = _recv_exact(conn, header["payload_size"])
-        session = _get_session(header["transfer_id"])
-        if not session: return
-        
-        plaintext = payload
-        if header["encrypted"]:
-            nonce = base64.b64decode(header["nonce"])
-            aesgcm = AESGCM(_session_key(header["transfer_id"]))
-            plaintext = aesgcm.decrypt(nonce, payload, None)
-        if header["compressed"]: plaintext = zlib.decompress(plaintext)
-        
-        if hashlib.sha256(plaintext).hexdigest() != header["checksum"]: raise ValueError("CRC failed")
-        
-        with session["file_lock"]:
-            with open(session["part_path"], "r+b") as f:
-                f.seek(header["offset"])
-                f.write(plaintext)
-            session["received_chunks"].add(header["chunk_index"])
-            session["last_activity"] = _now()
-            _save_meta(session)
-        
-        progress = int(len(session["received_chunks"]) / max(1, session["total_chunks"]) * 100)
-        _update_entry(session["entry"], status="Receiving", progress=progress, 
-                     network_bytes=session["entry"]["network_bytes"] + len(payload),
-                     logical_bytes=session["entry"]["logical_bytes"] + len(plaintext))
-        _send_message(conn, {"ok": True})
-    except: pass
-    finally: conn.close()
+        while True:
+            try:
+                header = _recv_message(conn)
+            except (ConnectionError, EOFError, json.JSONDecodeError):
+                break # Worker finished sending and closed connection
+                
+            payload = _recv_exact(conn, header["payload_size"])
+            session = _get_session(header["transfer_id"])
+            if not session: continue
+            
+            plaintext = payload
+            if header["encrypted"]:
+                nonce = base64.b64decode(header["nonce"])
+                aesgcm = AESGCM(_session_key(header["transfer_id"]))
+                plaintext = aesgcm.decrypt(nonce, payload, None)
+            if header["compressed"]: plaintext = zlib.decompress(plaintext)
+            
+            if hashlib.sha256(plaintext).hexdigest() != header["checksum"]: raise ValueError("CRC failed")
+            
+            with session["file_lock"]:
+                with open(session["part_path"], "r+b") as f:
+                    f.seek(header["offset"])
+                    f.write(plaintext)
+                session["received_chunks"].add(header["chunk_index"])
+                session["last_activity"] = _now()
+                _save_meta(session)
+            
+            progress = int(len(session["received_chunks"]) / max(1, session["total_chunks"]) * 100)
+            _update_entry(session["entry"], status="Receiving", progress=progress, 
+                         network_bytes=session["entry"]["network_bytes"] + len(payload),
+                         logical_bytes=session["entry"]["logical_bytes"] + len(plaintext))
+            _send_message(conn, {"ok": True})
+    except Exception as e:
+        logger.debug(f"Chunk connection error: {e}")
+    finally:
+        conn.close()
 
 def _serve_control():
     srv = _tune_socket(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
@@ -363,7 +393,7 @@ def _chunk_plaintext(filepath, chunk_size, chunk_index):
         handle.seek(offset)
         return offset, handle.read(chunk_size)
 
-def _send_chunk(target_ip, transfer_id, chunk_index, offset, data, comp, enc):
+def _send_chunk(sock, transfer_id, chunk_index, offset, data, comp, enc):
     checksum = hashlib.sha256(data).hexdigest()
     payload, compressed = data, False
     if comp:
@@ -376,19 +406,14 @@ def _send_chunk(target_ip, transfer_id, chunk_index, offset, data, comp, enc):
         payload = aesgcm.encrypt(nb, payload, None)
         nonce, encrypted = base64.b64encode(nb).decode("utf-8"), True
 
-    sock = _tune_socket(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-    sock.settimeout(SOCKET_TIMEOUT)
     started = time.time()
-    try:
-        sock.connect((target_ip, DATA_PORT))
-        _send_message(sock, {"transfer_id": transfer_id, "chunk_index": chunk_index, "offset": offset,
-                           "original_size": len(data), "payload_size": len(payload), "checksum": checksum,
-                           "compressed": compressed, "encrypted": encrypted, "nonce": nonce})
-        sock.sendall(payload)
-        ack = _recv_message(sock)
-        rtt = (time.time() - started) * 1000
-        return ack, len(payload), rtt
-    finally: sock.close()
+    _send_message(sock, {"transfer_id": transfer_id, "chunk_index": chunk_index, "offset": offset,
+                       "original_size": len(data), "payload_size": len(payload), "checksum": checksum,
+                       "compressed": compressed, "encrypted": encrypted, "nonce": nonce})
+    sock.sendall(payload)
+    ack = _recv_message(sock)
+    rtt = (time.time() - started) * 1000
+    return ack, len(payload), rtt
 
 def send_file(target_ip, filepath, mode="parallel", parallelism=DEFAULT_PARALLELISM, chunk_size_kb=1024, compression=True, encryption=True, max_retries=DEFAULT_MAX_RETRIES):
     # Determine parameters
@@ -442,28 +467,50 @@ def send_file(target_ip, filepath, mode="parallel", parallelism=DEFAULT_PARALLEL
     state = {"acked": 0, "logical": 0, "network": 0, "err": None, "lock": threading.Lock()}
 
     def worker():
+        worker_sock = None
         while state["err"] is None:
             try: ci = missing.get_nowait()
-            except queue.Empty: return
+            except queue.Empty: break
             off, data = _chunk_plaintext(filepath, chunk_size, ci)
             
             success = False
             for attempt in range(max_retries + 1):
                 try:
-                    ack, psize, rtt = _send_chunk(target_ip, transfer_id, ci, off, data, compression, encryption)
+                    if not worker_sock:
+                        worker_sock = _tune_socket(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+                        worker_sock.settimeout(SOCKET_TIMEOUT)
+                        worker_sock.connect((target_ip, DATA_PORT))
+                    
+                    ack, psize, rtt = _send_chunk(worker_sock, transfer_id, ci, off, data, compression, encryption)
                     with state["lock"]:
                         state["acked"] += 1; state["logical"] += len(data); state["network"] += psize
                         _update_entry(entry, status="Sending", progress=int(state["acked"]/(len(res["missing_chunks"]) or 1)*100),
                                      network_bytes=state["network"], logical_bytes=state["logical"], avg_rtt_ms=rtt)
                     success = True
                     break
-                except Exception:
+                except (socket.timeout, ConnectionError, OSError) as e:
+                    if worker_sock:
+                        try: worker_sock.close()
+                        except: pass
+                        worker_sock = None
                     with _log_lock:
                         entry["retries"] += 1
-                    time.sleep(0.5)
+                    
+                    # Provide specific feedback for firewall/network issues
+                    err_str = str(e)
+                    if "10061" in err_str: state["err"] = "Connection refused (Check Firewall)"
+                    elif "10060" in err_str: state["err"] = "Connection timed out (Check Network)"
+                    else: state["err"] = f"Socket Error: {err_str}"
+                    
+                    if attempt < max_retries:
+                        time.sleep(1.0) # wait before retry
+                        state["err"] = None # clear error for retry
+                    else:
+                        break # max retries reached
 
-            if not success:
-                state["err"] = "Link Failure after retries"
+        if worker_sock:
+            try: worker_sock.close()
+            except: pass
 
     threads = [threading.Thread(target=worker, daemon=True) for _ in range(parallelism)]
     for t in threads: t.start()
