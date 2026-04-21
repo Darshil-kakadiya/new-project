@@ -314,24 +314,27 @@ socket.on("update", (data) => {
     if (data.transfer_summary) {
         const renderSummary = (item, label) => {
             if (!item || !item.count) {
-                const hint = label === "normal"
+                const hint = (label === "normal")
                     ? "Complete one sequential transfer to populate the baseline."
                     : "Complete one parallel transfer to populate the performance view.";
                 return `
-                    <div class="summary-state">
-                        <div class="summary-value">NO DATA</div>
-                        <div class="dim">${hint}</div>
+                    <div class="summary-state" style="padding: 10px; border: 1px dashed var(--border); border-radius: 8px; text-align: center;">
+                        <div class="summary-value" style="font-size: 0.75rem; font-weight: 800; color: var(--text-dim); margin-bottom: 4px;">NO DATA</div>
+                        <div class="dim" style="font-size: 0.6rem; opacity: 0.6;">${hint}</div>
                     </div>
                 `;
             }
             return `
-                <div style="font-size:0.85rem; color:var(--text-dim); display:grid; gap:8px;">
-                    <div style="display:flex; justify-content:space-between;"><span>Runs</span> <span style="color:var(--text); font-weight:700;">${item.count}</span></div>
-                    <div style="display:flex; justify-content:space-between;"><span>Avg Speed</span> <span style="color:var(--cyan); font-weight:700;">${item.avg_throughput_mbps.toFixed(2)} MB/s</span></div>
+                <div style="font-size:0.8rem; color:var(--text-dim); display:grid; gap:8px;">
+                    <div style="display:flex; justify-content:space-between;"><span>Runs</span> <span style="color:var(--text); font-weight:800;">${item.count}</span></div>
+                    <div style="display:flex; justify-content:space-between;"><span>Avg Speed</span> <span style="color:var(--cyan); font-weight:800;">${item.avg_throughput_mbps.toFixed(2)} MB/s</span></div>
                     <div style="display:flex; justify-content:space-between;"><span>Avg Duration</span> <span style="color:var(--text);">${item.avg_duration_sec.toFixed(2)} s</span></div>
                 </div>
             `;
         };
+
+        if (summaryNormal) summaryNormal.innerHTML = renderSummary(data.transfer_summary.normal, "normal");
+        if (summaryParallel) summaryParallel.innerHTML = renderSummary(data.transfer_summary.parallel, "parallel");
     }
 });
 
